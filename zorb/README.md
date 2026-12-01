@@ -10,7 +10,9 @@ CLI tool for Zenoh introspection and conditional command execution.
 zorb [--port <PORT>] [--orb-id <ORB_ID>] <COMMAND>
 ```
 
-- port will default to `7447`
+- Linux uses TCP `127.0.0.1:7447` by default.
+- Android uses `/dev/socket/zenohd/zenohd.sock` by default. Run from a privileged
+  debug shell. Use `--remote` or `--port` to select TCP.
 - orb id when not given as an arg will be read from the system using the `orb-info` crate
 
 ### `pub` - Publish Messages
