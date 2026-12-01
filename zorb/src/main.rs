@@ -16,8 +16,9 @@ const BUILD_INFO: BuildInfo = make_build_info!();
 #[command(version = BUILD_INFO.version, about)]
 struct Cli {
     /// Port to connect to
-    #[arg(short, long, default_value_t = 7447)]
-    port: u16,
+    #[arg(short, long)]
+    #[cfg_attr(not(target_os = "android"), arg(default_value = "7447"))]
+    port: Option<u16>,
 
     /// Remote IP address to connect to (defaults to 127.0.0.1)
     #[arg(short, long)]
@@ -89,23 +90,33 @@ async fn main() -> Result<()> {
         None => OrbId::read().await.wrap_err("could not read orb id")?,
     };
 
-    let host = cli
-        .remote
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let port = cli.port.unwrap_or(7447);
+    let mut cfg = zenorb::client_cfg(port);
 
-    println!(
-        "connecting to zenoh on {}:{} with orbid {}",
-        host, cli.port, orb_id
-    );
-
-    let mut cfg = zenorb::client_cfg(cli.port);
-    if let Some(remote) = &cli.remote {
+    if cfg!(target_os = "android") && cli.remote.is_none() && cli.port.is_none() {
+        let endpoint = "unixsock-stream//dev/socket/zenohd/zenohd.sock";
         cfg.insert_json5(
             "connect/endpoints",
-            &format!(r#"["tcp/{remote}:{}"]"#, cli.port),
+            &serde_json::json!([endpoint]).to_string(),
         )
-        .unwrap();
+        .map_err(|error| eyre!("failed to set Zenoh endpoint {endpoint}: {error}"))?;
+
+        println!("connecting to zenoh on {endpoint} with orbid {orb_id}");
+    } else {
+        let host = cli
+            .remote
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "127.0.0.1".to_string());
+
+        println!(
+            "connecting to zenoh on {}:{} with orbid {}",
+            host, port, orb_id
+        );
+    }
+
+    if let Some(remote) = &cli.remote {
+        cfg.insert_json5("connect/endpoints", &format!(r#"["tcp/{remote}:{port}"]"#))
+            .unwrap();
     }
 
     let zenorb = Zenorb::from_cfg(cfg)
