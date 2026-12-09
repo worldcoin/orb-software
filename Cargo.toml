@@ -92,9 +92,9 @@ alkali = { version = "0.3", features = ["use-pkg-config"] }
 async-stream = "0.3.6"
 async-tempfile = "0.7.0"
 async-trait = "0.1.88"
-aws-config = "=1.5.5"
+aws-config = "=1.8.18"
 aws-credential-types = "1.2.14"
-aws-sdk-s3 = "=1.46.0"
+aws-sdk-s3 = "=1.137.0"
 axum = "0.8.3"
 base64 = "0.22.1"
 bidiff = { version = "1.0.0", features = ["enc"] }
