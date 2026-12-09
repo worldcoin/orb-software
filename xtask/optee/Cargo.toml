@@ -15,6 +15,7 @@ rust-version.workspace = true
 [dependencies]
 aws-config.workspace = true
 aws-credential-types.workspace = true
+aws-smithy-runtime = { version = "1.11.3", features = ["tls-rustls"] }
 cargo_metadata = "0.22.0"
 clap = { workspace = true, features = ["derive"] }
 cmd_lib.workspace = true
