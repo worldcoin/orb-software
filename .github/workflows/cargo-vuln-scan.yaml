@@ -1,7 +1,7 @@
 name: Cargo Vulnerability Scan
 
 # Scans this repo's Cargo.lock: syft SBOM -> grype -> triage. Uploads grype SARIF
-# to code scanning and a ranked bump queue as an artifact. Self-contained: the
+# to code scanning when enabled, and a ranked bump queue as an artifact. The
 # triage engine lives in this repo (ci/vuln_triage.py).
 
 on:
@@ -11,6 +11,10 @@ on:
         description: "Origin label for findings"
         type: string
         required: true
+      upload-sarif:
+        description: "Publish results to GitHub Code Scanning"
+        type: boolean
+        default: true
       cargo-lock-path:
         type: string
         default: Cargo.lock
@@ -87,6 +91,7 @@ jobs:
 
       # Upload even when clean so code scanning auto-resolves fixed alerts.
       - name: Upload SARIF to code scanning
+        if: inputs.upload-sarif
         uses: github/codeql-action/upload-sarif@411bbbe57033eedfc1a82d68c01345aa96c737d7 # pin@v4
         with:
           sarif_file: grype.sarif
@@ -116,3 +121,4 @@ jobs:
         with:
           name: vuln-scan-${{ inputs.platform-tag }}
           path: queue.json
+          if-no-files-found: error
