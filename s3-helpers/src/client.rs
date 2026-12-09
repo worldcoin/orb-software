@@ -1,10 +1,9 @@
 use std::future::Future;
 
 use aws_config::{
-    meta::{credentials::CredentialsProviderChain, region::RegionProviderChain},
-    retry::RetryConfig,
-    stalled_stream_protection::StalledStreamProtectionConfig,
-    BehaviorVersion,
+    default_provider::credentials::DefaultCredentialsChain,
+    meta::region::RegionProviderChain, retry::RetryConfig,
+    stalled_stream_protection::StalledStreamProtectionConfig, BehaviorVersion,
 };
 use aws_sdk_s3::{config::ProvideCredentials, types::Object};
 use camino::Utf8Path;
@@ -24,7 +23,7 @@ pub async fn client() -> Result<aws_sdk_s3::Client> {
     let region_provider = RegionProviderChain::default_provider().or_else("us-east-1");
     let region = region_provider.region().await.expect("infallible");
     info!("using aws region: {region}");
-    let credentials_provider = CredentialsProviderChain::default_provider().await;
+    let credentials_provider = DefaultCredentialsChain::builder().build().await;
     let _creds = credentials_provider
         .provide_credentials()
         .await
