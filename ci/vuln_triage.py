@@ -123,6 +123,16 @@ def parse_grype(path, platform):
     for match in doc["matches"]:
         vuln = match.get("vulnerability") or {}
         artifact = match.get("artifact") or {}
+        version = artifact.get("version") or ""
+        # RustSec marks releases before 0.24.0 unaffected. The GHSA range omits that lower bound.
+        if (
+            vuln.get("id") in {"GHSA-36hh-v3qg-5jq4", "RUSTSEC-2026-0176"}
+            and artifact.get("type") == "rust-crate"
+            and artifact.get("name") == "pyo3"
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            and _vkey(version) < _vkey("0.24.0")
+        ):
+            continue
         fix = vuln.get("fix") or {}
         cvss = max(
             _num(((metric or {}).get("metrics") or {}).get("baseScore"))
