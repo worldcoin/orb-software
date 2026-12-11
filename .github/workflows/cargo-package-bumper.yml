@@ -1,0 +1,179 @@
+name: Cargo Package Bumper
+
+on:
+  workflow_dispatch:
+    inputs:
+      scan-run-id:
+        description: Completed orb-software vulnerability scan run
+        required: true
+        type: string
+      create-prs:
+        description: Publish a PR for a compatible security update
+        type: boolean
+        default: false
+
+concurrency:
+  group: cargo-package-bumper
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    if: github.repository == 'worldcoin/orb-software' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Validate scan provenance
+        id: scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCAN_RUN_ID: ${{ inputs.scan-run-id }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SCAN_RUN_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+          scan=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCAN_RUN_ID")
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg id "$SCAN_RUN_ID" '
+            (.id|tostring) == $id and .repository.full_name == $repo and
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            (.path == ".github/workflows/vuln-scan.yaml" or
+             .path == ".github/workflows/vuln-scan.yaml@refs/heads/main") and
+            .event == "workflow_dispatch" and .run_attempt == 1 and
+            .status == "completed" and .conclusion == "success"
+          ' <<< "$scan" >/dev/null
+          if [[ "$(jq -r '.head_sha' <<< "$scan")" != "$GITHUB_SHA" ]]; then
+            echo "main advanced after the vulnerability scan. The next scan can plan a fresh bump." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "current=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.scan.outputs.current == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.scan-run-id }}
+          name: vuln-scan-orb-software
+          path: scan
+
+      - name: Check existing bumper PRs
+        if: steps.scan.outputs.current == 'true'
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh pr list --state all --limit 1000 --base main --json headRefName,headRepository,headRepositoryOwner,state > "$RUNNER_TEMP/cargo-bump-prs.json"
+          jq -r '.[] | select(.headRepositoryOwner.login == "worldcoin" and .headRepository.name == "orb-software" and
+                              (.headRefName | startswith("security/cargo-bump/"))) | .headRefName' \
+            "$RUNNER_TEMP/cargo-bump-prs.json" > "$RUNNER_TEMP/cargo-bump-blocked.txt"
+          if jq -e 'any(.[]; .headRepositoryOwner.login == "worldcoin" and .headRepository.name == "orb-software" and .state == "OPEN" and
+                        (.headRefName | startswith("security/cargo-bump/")))' "$RUNNER_TEMP/cargo-bump-prs.json" >/dev/null; then
+            echo "A Cargo security bump is already open for review." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve one lockfile bump
+        if: steps.existing.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.ORB_GIT_HUB_TOKEN }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+          GIT_TERMINAL_PROMPT: "0"
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: |
+          set -Eeuo pipefail
+          python3 ci/cargo_package_bumper.py --queue scan/queue.json \
+            --blocked "$RUNNER_TEMP/cargo-bump-blocked.txt" --output cargo-bump | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -f cargo-bump/Cargo.lock ]]; then
+            [[ "$(git diff --name-only)" == "Cargo.lock" ]]
+            git diff --check
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        if: hashFiles('cargo-bump/pr.json') != ''
+        with:
+          name: cargo-package-bump-plan-${{ github.run_attempt }}
+          path: cargo-bump/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: plan
+    if: inputs.create-prs && needs.plan.outputs.artifact-id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact-id }}
+          path: cargo-bump
+
+      - name: Push the lockfile update
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          branch=$(jq -er '.branch' cargo-bump/pr.json)
+          [[ "$branch" =~ ^security/cargo-bump/[A-Za-z0-9][A-Za-z0-9_-]*/[0-9._]+-to-[0-9.]+$ ]]
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]] || {
+            echo "main advanced while planning the lockfile update" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          existing=$(gh pr list --state all --head "$branch" --base main --json headRepositoryOwner --jq '[.[] | select(.headRepositoryOwner.login == "worldcoin")] | length')
+          [[ "$existing" == "0" ]] || exit 0
+          cp cargo-bump/Cargo.lock Cargo.lock
+          git diff --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- Cargo.lock
+          git commit -m "$(jq -er '.title' cargo-bump/pr.json)"
+          remote="refs/heads/$branch"
+          existing_ref=$(git ls-remote origin "$remote")
+          if [[ -n "$existing_ref" ]]; then
+            git fetch --no-tags origin "$remote"
+            [[ "$(git rev-parse FETCH_HEAD^)" == "$GITHUB_SHA" ]]
+            git diff --exit-code FETCH_HEAD HEAD
+          else
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:$remote"
+          fi
+          printf 'name=%s\n' "$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Create the PR and trigger its normal CI
+        if: steps.branch.outputs.name != ''
+        env:
+          GH_TOKEN: ${{ secrets.GIT_HUB_TOKEN }}
+          BRANCH: ${{ steps.branch.outputs.name }}
+        run: |
+          set -Eeuo pipefail
+          url=$(gh pr create --draft --base main --head "$BRANCH" \
+            --title "$(jq -er '.title' cargo-bump/pr.json)" --body-file cargo-bump/body.md)
+          [[ "$url" =~ ^https://github\.com/worldcoin/orb-software/pull/[1-9][0-9]*$ ]]
+          printf '%s\n' "$url" | tee created-prs.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: hashFiles('created-prs.txt') != ''
+        with:
+          name: cargo-package-bump-notifications
+          path: created-prs.txt
+          if-no-files-found: error
+          retention-days: 7
