@@ -12,8 +12,12 @@ from urllib.request import urlopen
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 REPOSITORY = "worldcoin/orb-software"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})")
-ADVISORY = re.compile(r"(?:CVE-[0-9]{4}-[0-9]{4,19}|GHSA(?:-[a-z0-9]{4}){3}|RUSTSEC-[0-9]{4}-[0-9]{4,})")
+VERSION = re.compile(
+    r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})"
+)
+ADVISORY = re.compile(
+    r"(?:CVE-[0-9]{4}-[0-9]{4,19}|GHSA(?:-[a-z0-9]{4}){3}|RUSTSEC-[0-9]{4}-[0-9]{4,})"
+)
 MAX_ATTEMPTS = 8
 
 
@@ -22,8 +26,11 @@ def lock_packages(raw):
 
 
 def versions(packages, name):
-    return {package["version"] for package in packages
-            if package["name"] == name and package.get("source") == CRATES_IO}
+    return {
+        package["version"]
+        for package in packages
+        if package["name"] == name and package.get("source") == CRATES_IO
+    }
 
 
 def semver(version):
@@ -48,18 +55,43 @@ def registry_checksum(name, target):
 
 
 def candidate(item, packages):
-    if not isinstance(item, dict) or item.get("pkg_type") not in {"rust-crate", "rust"} or item.get("platforms") != ["orb-software"]:
+    if (
+        not isinstance(item, dict)
+        or item.get("pkg_type") not in {"rust-crate", "rust"}
+        or item.get("platforms") != ["orb-software"]
+    ):
         return None
-    name, target, current = item.get("package"), item.get("target_version"), item.get("current_versions")
-    if not (isinstance(name, str) and NAME.fullmatch(name) and isinstance(target, str) and VERSION.fullmatch(target)
-            and isinstance(current, list) and 0 < len(current) <= 8
-            and all(isinstance(v, str) and VERSION.fullmatch(v) and semver(v) < semver(target) for v in current)):
+    name, target, current = (
+        item.get("package"),
+        item.get("target_version"),
+        item.get("current_versions"),
+    )
+    if not (
+        isinstance(name, str)
+        and NAME.fullmatch(name)
+        and isinstance(target, str)
+        and VERSION.fullmatch(target)
+        and isinstance(current, list)
+        and 0 < len(current) <= 8
+        and all(
+            isinstance(v, str) and VERSION.fullmatch(v) and semver(v) < semver(target)
+            for v in current
+        )
+    ):
         return None
     if not set(current) <= versions(packages, name):
         return None
-    advisories = sorted({row["id"] for row in item.get("cves", [])
-                         if isinstance(row, dict) and isinstance(row.get("id"), str) and ADVISORY.fullmatch(row["id"])
-                         and isinstance(row.get("fixes"), list) and target in row["fixes"]})
+    advisories = sorted(
+        {
+            row["id"]
+            for row in item.get("cves", [])
+            if isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and ADVISORY.fullmatch(row["id"])
+            and isinstance(row.get("fixes"), list)
+            and target in row["fixes"]
+        }
+    )
     if not advisories:
         return None
     return name, target, sorted(set(current), key=semver), advisories
@@ -67,36 +99,85 @@ def candidate(item, packages):
 
 def pull_request_exists(branch):
     try:
-        result = subprocess.run([
-            "gh", "api", "--method", "GET", f"repos/{REPOSITORY}/pulls",
-            "-f", f"head=worldcoin:{branch}", "-f", "base=main", "-f", "state=all",
-        ], capture_output=True, timeout=30, check=True)
+        result = subprocess.run(
+            [
+                "gh",
+                "api",
+                "--method",
+                "GET",
+                f"repos/{REPOSITORY}/pulls",
+                "-f",
+                f"head=worldcoin:{branch}",
+                "-f",
+                "base=main",
+                "-f",
+                "state=all",
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
     except (OSError, subprocess.SubprocessError):
-        raise RuntimeError("Could not check the existing PR for this Cargo bump.") from None
+        raise RuntimeError(
+            "Could not check the existing PR for this Cargo bump."
+        ) from None
     return bool(json.loads(result.stdout))
 
 
 def run_update(lock, packages, name, target, current, checksum):
-    env = {key: value for key, value in os.environ.items() if key not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"GH_TOKEN", "GITHUB_TOKEN"}
+    }
     try:
         for version in current:
             if version not in versions(lock_packages(lock.read_bytes()), name):
                 continue
-            subprocess.run(["cargo", "update", "--package", f"{CRATES_IO}#{name}@{version}", "--precise", target],
-                           capture_output=True, env=env, timeout=100, check=True)
+            subprocess.run(
+                [
+                    "cargo",
+                    "update",
+                    "--package",
+                    f"{CRATES_IO}#{name}@{version}",
+                    "--precise",
+                    target,
+                ],
+                capture_output=True,
+                env=env,
+                timeout=100,
+                check=True,
+            )
         changed = lock_packages(lock.read_bytes())
         if set(current) & versions(changed, name):
             return False
-        if {package["source"] for package in packages if package.get("source", "").startswith("git+")} != {
-            package["source"] for package in changed if package.get("source", "").startswith("git+")
+        if {
+            package["source"]
+            for package in packages
+            if package.get("source", "").startswith("git+")
+        } != {
+            package["source"]
+            for package in changed
+            if package.get("source", "").startswith("git+")
         }:
             return False
-        return any(package["name"] == name and package["version"] == target
-                   and package.get("source") == CRATES_IO and package.get("checksum") == checksum for package in changed)
+        return any(
+            package["name"] == name
+            and package["version"] == target
+            and package.get("source") == CRATES_IO
+            and package.get("checksum") == checksum
+            for package in changed
+        )
     except subprocess.CalledProcessError as error:
-        if re.search(rb"^error: failed to select a version for\b", error.stderr or b"", re.MULTILINE):
+        if re.search(
+            rb"^error: failed to select a version for\b",
+            error.stderr or b"",
+            re.MULTILINE,
+        ):
             return False
-        raise RuntimeError("Cargo could not resolve dependencies. Check repository access or registry availability.") from None
+        raise RuntimeError(
+            "Cargo could not resolve dependencies. Check repository access or registry availability."
+        ) from None
     except subprocess.TimeoutExpired:
         raise RuntimeError("Cargo dependency resolution timed out.") from None
 
@@ -133,12 +214,19 @@ def main():
             if not verified:
                 lock.write_bytes(original)
         if not verified:
-            print(f"Skipping {name} {target}; Cargo could not verify a lockfile-only bump.")
+            print(
+                f"Skipping {name} {target}; Cargo could not verify a lockfile-only bump."
+            )
             continue
         args.output.mkdir()
-        (args.output / "pr.json").write_text(json.dumps({
-            "branch": branch, "title": f"fix(deps): bump {name} to {target}",
-        }))
+        (args.output / "pr.json").write_text(
+            json.dumps(
+                {
+                    "branch": branch,
+                    "title": f"fix(deps): bump {name} to {target}",
+                }
+            )
+        )
         (args.output / "body.md").write_text(
             f"Updates `{name}` from `{', '.join(current)}` to `{target}` in Cargo.lock.\n\n"
             f"Targeted advisories: {', '.join(advisories)}.\n"
@@ -155,4 +243,6 @@ if __name__ == "__main__":
     except RuntimeError as error:
         raise SystemExit(f"::error::{error}") from None
     except (OSError, ValueError):
-        raise SystemExit("::error::Could not read the Cargo queue, lockfile, or crates.io index.") from None
+        raise SystemExit(
+            "::error::Could not read the Cargo queue, lockfile, or crates.io index."
+        ) from None
