@@ -72,12 +72,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          gh pr list --state all --limit 1000 --base main --json headRefName,headRepository,headRepositoryOwner,state > "$RUNNER_TEMP/cargo-bump-prs.json"
-          jq -r '.[] | select(.headRepositoryOwner.login == "worldcoin" and .headRepository.name == "orb-software" and
-                              (.headRefName | startswith("security/cargo-bump/"))) | .headRefName' \
-            "$RUNNER_TEMP/cargo-bump-prs.json" > "$RUNNER_TEMP/cargo-bump-blocked.txt"
-          if jq -e 'any(.[]; .headRepositoryOwner.login == "worldcoin" and .headRepository.name == "orb-software" and .state == "OPEN" and
-                        (.headRefName | startswith("security/cargo-bump/")))' "$RUNNER_TEMP/cargo-bump-prs.json" >/dev/null; then
+          open=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == "worldcoin/orb-software" and (.head.ref | startswith("security/cargo-bump/"))) | .number')
+          if [[ -n "$open" ]]; then
             echo "A Cargo security bump is already open for review." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -86,16 +83,11 @@ jobs:
       - name: Resolve one lockfile bump
         if: steps.existing.outputs.ready == 'true'
         env:
-          GH_TOKEN: ${{ secrets.ORB_GIT_HUB_TOKEN }}
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+          GH_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: "0"
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: |
           set -Eeuo pipefail
-          python3 ci/cargo_package_bumper.py --queue scan/queue.json \
-            --blocked "$RUNNER_TEMP/cargo-bump-blocked.txt" --output cargo-bump | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 ci/cargo_package_bumper.py --queue scan/queue.json --output cargo-bump | tee -a "$GITHUB_STEP_SUMMARY"
           if [[ -f cargo-bump/Cargo.lock ]]; then
             [[ "$(git diff --name-only)" == "Cargo.lock" ]]
             git diff --check
@@ -117,7 +109,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      pull-requests: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -127,8 +119,8 @@ jobs:
           artifact-ids: ${{ needs.plan.outputs.artifact-id }}
           path: cargo-bump
 
-      - name: Push the lockfile update
-        id: branch
+      # The repository token requires a maintainer to approve the generated PR's CI.
+      - name: Push the lockfile update and create a draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -139,7 +131,8 @@ jobs:
             echo "main advanced while planning the lockfile update" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          existing=$(gh pr list --state all --head "$branch" --base main --json headRepositoryOwner --jq '[.[] | select(.headRepositoryOwner.login == "worldcoin")] | length')
+          existing=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f "head=worldcoin:$branch" -f base=main -f state=all --jq 'length')
           [[ "$existing" == "0" ]] || exit 0
           cp cargo-bump/Cargo.lock Cargo.lock
           git diff --check
@@ -149,24 +142,26 @@ jobs:
           git commit -m "$(jq -er '.title' cargo-bump/pr.json)"
           remote="refs/heads/$branch"
           existing_ref=$(git ls-remote origin "$remote")
+          pushed_sha=
+          authenticated_git=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
           if [[ -n "$existing_ref" ]]; then
             git fetch --no-tags origin "$remote"
             [[ "$(git rev-parse FETCH_HEAD^)" == "$GITHUB_SHA" ]]
             git diff --exit-code FETCH_HEAD HEAD
           else
-            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:$remote"
+            pushed_sha=$(git rev-parse HEAD)
+            "${authenticated_git[@]}" push origin "HEAD:$remote"
           fi
-          printf 'name=%s\n' "$branch" >> "$GITHUB_OUTPUT"
-
-      - name: Create the PR and trigger its normal CI
-        if: steps.branch.outputs.name != ''
-        env:
-          GH_TOKEN: ${{ secrets.GIT_HUB_TOKEN }}
-          BRANCH: ${{ steps.branch.outputs.name }}
-        run: |
-          set -Eeuo pipefail
-          url=$(gh pr create --draft --base main --head "$BRANCH" \
-            --title "$(jq -er '.title' cargo-bump/pr.json)" --body-file cargo-bump/body.md)
+          if ! url=$(gh pr create --draft --base main --head "$branch" \
+            --title "$(jq -er '.title' cargo-bump/pr.json)" --body-file cargo-bump/body.md); then
+            if [[ -n "$pushed_sha" ]] && existing=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f "head=worldcoin:$branch" -f base=main -f state=all --jq 'length') && [[ "$existing" == "0" ]]; then
+              "${authenticated_git[@]}" push --force-with-lease="$remote:$pushed_sha" origin ":$remote" ||
+                echo "::warning::Could not clean up the unpublished bump branch."
+            fi
+            echo "::error::Could not open the draft with GITHUB_TOKEN. Verify that Actions is allowed to create pull requests in this repository."
+            exit 1
+          fi
           [[ "$url" =~ ^https://github\.com/worldcoin/orb-software/pull/[1-9][0-9]*$ ]]
           printf '%s\n' "$url" | tee created-prs.txt >> "$GITHUB_STEP_SUMMARY"
 
