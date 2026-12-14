@@ -120,7 +120,7 @@ jobs:
           path: cargo-bump
 
       # The repository token requires a maintainer to approve the generated PR's CI.
-      - name: Push the lockfile update and create a draft
+      - name: Push the lockfile update and create a PR
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -152,14 +152,14 @@ jobs:
             pushed_sha=$(git rev-parse HEAD)
             "${authenticated_git[@]}" push origin "HEAD:$remote"
           fi
-          if ! url=$(gh pr create --draft --base main --head "$branch" \
+          if ! url=$(gh pr create --base main --head "$branch" \
             --title "$(jq -er '.title' cargo-bump/pr.json)" --body-file cargo-bump/body.md); then
             if [[ -n "$pushed_sha" ]] && existing=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
               -f "head=worldcoin:$branch" -f base=main -f state=all --jq 'length') && [[ "$existing" == "0" ]]; then
               "${authenticated_git[@]}" push --force-with-lease="$remote:$pushed_sha" origin ":$remote" ||
                 echo "::warning::Could not clean up the unpublished bump branch."
             fi
-            echo "::error::Could not open the draft with GITHUB_TOKEN. Verify that Actions is allowed to create pull requests in this repository."
+            echo "::error::Could not open the PR with GITHUB_TOKEN. Verify that Actions is allowed to create pull requests in this repository."
             exit 1
           fi
           [[ "$url" =~ ^https://github\.com/worldcoin/orb-software/pull/[1-9][0-9]*$ ]]
