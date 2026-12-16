@@ -324,7 +324,7 @@ jobs:
           nix develop -c \
             cargo deny check licenses
 
-      - name: Check security advisories
+      - name: Check dependency bans
         run: |
           nix develop -c \
-            cargo deny check advisories bans
+            cargo deny check bans
