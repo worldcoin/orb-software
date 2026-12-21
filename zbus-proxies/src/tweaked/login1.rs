@@ -20,7 +20,12 @@
 //! [Writing a client proxy]: https://dbus2.github.io/zbus/client.html
 //! [D-Bus standard interfaces]: https://dbus.freedesktop.org/doc/dbus-specification.html#standard-interfaces,
 use zbus::proxy;
-#[proxy(interface = "org.freedesktop.login1.Manager", assume_defaults = true)]
+
+#[proxy(
+    interface = "org.freedesktop.login1.Manager",
+    default_service = "org.freedesktop.login1",
+    default_path = "/org/freedesktop/login1"
+)]
 trait Manager {
     /// ActivateSession method
     fn activate_session(&self, arg_1: &str) -> zbus::Result<()>;
