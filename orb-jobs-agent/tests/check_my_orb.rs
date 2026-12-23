@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use common::{fake_orb::FakeOrb, fixture::JobAgentFixture};
 use tokio::fs;
 

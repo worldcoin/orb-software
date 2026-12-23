@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use common::{fake_connd::MockConnd, fixture::JobAgentFixture};
 use orb_connd_dbus::NetConfig;
 use orb_jobs_agent::shell::Host;

@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use color_eyre::Result;
 use common::{fake_orb::FakeOrb, fixture::JobAgentFixture};
 use orb_jobs_agent::shell::Shell;

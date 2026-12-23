@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use color_eyre::eyre::bail;
 use common::fixture::JobAgentFixture;
 use orb_jobs_agent::{

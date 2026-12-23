@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use common::fixture::JobAgentFixture;
 use orb_jobs_agent::shell::Host;
 use orb_relay_messages::jobs::v1::JobExecutionStatus;

@@ -12,14 +12,19 @@ use std::sync::Arc;
 use tracing::info;
 use zenorb::Zenorb;
 
-const SYSLOG_IDENTIFIER: &str = "worldcoin-jobs-agent";
-
 #[tokio::main]
 async fn main() -> Result<()> {
     color_eyre::install()?;
-    let tel_flusher = orb_telemetry::TelemetryConfig::new()
-        .with_journald(SYSLOG_IDENTIFIER)
-        .init();
+
+    let telemetry = orb_telemetry::TelemetryConfig::new();
+
+    #[cfg(target_os = "linux")]
+    let telemetry = telemetry.with_journald("worldcoin-jobs-agent");
+
+    #[cfg(target_os = "android")]
+    let telemetry = telemetry.with_logcat(c"orb-jobs-agent");
+
+    let tel_flusher = telemetry.init();
 
     let args = Args::parse();
     let result = run(&args).await;
@@ -37,9 +42,6 @@ async fn run(args: &Args) -> Result<()> {
     )
     .await?;
 
-    #[cfg(target_os = "linux")]
-    let connection = zbus::Connection::session().await?;
-
     info!("conecting to zenoh");
     let zenorb = Zenorb::from_cfg(zenorb::default_cfg())
         .orb_id(settings.orb_id.clone())
@@ -47,6 +49,9 @@ async fn run(args: &Args) -> Result<()> {
         .await?;
 
     let auth = auth::resolve(args.orb_token.as_deref(), &zenorb).await?;
+
+    #[cfg(target_os = "linux")]
+    let connection = zbus::Connection::session().await?;
 
     let deps = Deps {
         auth,

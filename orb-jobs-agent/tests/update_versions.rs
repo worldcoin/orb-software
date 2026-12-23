@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use async_tempfile::TempFile;
 use common::fixture::JobAgentFixture;
 use orb_jobs_agent::shell::{Host, Shell};

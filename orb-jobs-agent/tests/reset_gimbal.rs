@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use async_tempfile::TempDir;
 use color_eyre::Result;
 use common::fixture::JobAgentFixture;
