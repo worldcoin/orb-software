@@ -21,6 +21,7 @@ pub struct Args {
     /// The orb id (optional - will be automatically read from system if not provided).
     #[clap(long)]
     pub orb_id: Option<String>,
+    #[cfg(target_os = "linux")]
     /// Orb platform
     #[clap(long, value_parser = ["diamond", "pearl"])]
     pub orb_platform: Option<String>,

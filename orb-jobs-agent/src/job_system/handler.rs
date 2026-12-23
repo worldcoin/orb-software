@@ -129,7 +129,6 @@ impl JobHandler {
             relay_host,
             relay_namespace,
             target_service_id,
-            auth,
             ..
         } = &deps.settings;
 
@@ -137,7 +136,7 @@ impl JobHandler {
             .id(orb_id.to_string())
             .endpoint(relay_host)
             .namespace(relay_namespace)
-            .auth(auth.clone())
+            .auth(deps.auth.clone())
             .connection_timeout(Duration::from_secs(3))
             .connection_backoff(Duration::from_secs(2))
             .keep_alive_interval(Duration::from_secs(30))

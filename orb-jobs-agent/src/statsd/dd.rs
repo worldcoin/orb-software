@@ -5,6 +5,10 @@ use tracing::{error, info, warn};
 
 use super::StatsdClient;
 
+#[cfg(target_os = "android")]
+const DOGSTATSD_SOCKET_PATH: &str = "/data/vendor/datadog-agent-tfh/run/dsd.socket";
+
+#[cfg(not(target_os = "android"))]
 const DOGSTATSD_SOCKET_PATH: &str = "/run/datadog/dsd.socket";
 
 pub struct DogstatsdClient {

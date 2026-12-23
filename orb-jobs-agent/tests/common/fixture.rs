@@ -28,6 +28,7 @@ use orb_relay_messages::{
 };
 use orb_relay_test_utils::{IntoRes, TestServer};
 use orb_telemetry::TelemetryFlusher;
+use std::sync::Arc;
 use std::time::Duration;
 use test_utils::async_bag::AsyncBag;
 use tokio::task::{self, JoinHandle};
@@ -42,6 +43,7 @@ use zenorb::{zenoh, Zenorb};
 pub struct JobAgentFixture {
     _server: TestServer<()>,
     client: Client,
+    auth: Auth,
     pub settings: Settings,
     pub execution_updates: AsyncBag<Vec<JobExecutionUpdate>>,
     pub job_queue: JobQueue,
@@ -197,7 +199,6 @@ impl JobAgentFixture {
         let settings = Settings {
             orb_id: orb_id.parse::<OrbId>().unwrap(),
             orb_platform: orb_info::orb_os_release::OrbOsPlatform::Diamond,
-            auth,
             relay_host,
             relay_namespace: namespace,
             target_service_id: target_service_id.to_string(),
@@ -231,6 +232,7 @@ impl JobAgentFixture {
         Self {
             _server: server,
             client,
+            auth,
             settings,
             execution_updates,
             job_queue,
@@ -244,13 +246,14 @@ impl JobAgentFixture {
     }
 
     pub fn deps(&self, shell: impl Shell + 'static) -> Deps {
-        Deps::new(
-            shell,
-            self.dbus_conn.clone(),
-            self.zenorb.clone(),
-            self.settings.clone(),
-            DogstatsdClient::new(),
-        )
+        Deps {
+            auth: self.auth.clone(),
+            shell: Arc::new(shell),
+            zenorb: self.zenorb.clone(),
+            session_dbus: self.dbus_conn.clone(),
+            settings: self.settings.clone(),
+            statsd: Arc::new(DogstatsdClient::new()),
+        }
     }
 
     pub async fn zenorb_service(&self, name: impl Into<String>) -> Zenorb {

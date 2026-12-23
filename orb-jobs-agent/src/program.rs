@@ -1,58 +1,44 @@
+#[cfg(target_os = "linux")]
+use crate::handlers::{
+    beacon, change_name, check_my_orb, fsck, logs, mcu, netconfig_get, netconfig_set,
+    orb_details, read_file, read_gimbal, reboot, reset_gimbal,
+    reset_rgb_focus_calibration, se050_list_keys, sec_mcu_reboot, service, slot_switch,
+    speed_test, thermal_cam_recalibration, update_versions, wifi_ip, wipe_downloads,
+};
+#[cfg(target_os = "linux")]
+use crate::shell::Shell;
 use crate::{
-    conn_change,
-    handlers::{
-        beacon, change_name, check_my_orb, fsck, logs, mcu, netconfig_get,
-        netconfig_set, orb_details, read_file, read_gimbal, reboot, reset_gimbal,
-        reset_rgb_focus_calibration, se050_list_keys, sec_mcu_reboot, service,
-        slot_switch, speed_test, thermal_cam_recalibration, update_versions, wifi_ip,
-        wipe_downloads,
-    },
-    job_system::handler::JobHandler,
-    settings::Settings,
-    shell::Shell,
+    conn_change, job_system::handler::JobHandler, settings::Settings,
     statsd::StatsdClient,
 };
 use color_eyre::Result;
+use orb_relay_client::Auth;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use tokio::fs;
 use zenorb::Zenorb;
 
 /// Dependencies used by the jobs-agent.
 #[derive(Clone)]
 pub struct Deps {
+    pub auth: Auth,
+    #[cfg(target_os = "linux")]
     pub shell: Arc<dyn Shell>,
     pub zenorb: Zenorb,
+    #[cfg(target_os = "linux")]
     pub session_dbus: zbus::Connection,
     pub settings: Settings,
     pub statsd: Arc<dyn StatsdClient>,
 }
 
-impl Deps {
-    pub fn new<S, SdClient>(
-        shell: S,
-        session_dbus: zbus::Connection,
-        zenorb: Zenorb,
-        settings: Settings,
-        statsd: SdClient,
-    ) -> Self
-    where
-        S: Shell + 'static,
-        SdClient: StatsdClient + 'static,
-    {
-        Self {
-            shell: Arc::new(shell),
-            zenorb,
-            session_dbus,
-            settings,
-            statsd: Arc::new(statsd),
-        }
-    }
-}
-
 pub async fn run(deps: Deps) -> Result<()> {
+    #[cfg(target_os = "linux")]
     fs::create_dir_all(&deps.settings.store_path).await?;
 
-    let job_handler = JobHandler::builder()
+    let builder = JobHandler::builder();
+
+    #[cfg(target_os = "linux")]
+    let builder = builder
         .parallel("read_file", read_file::handler)
         .parallel("beacon", beacon::handler)
         .parallel("change_name", change_name::handler)
@@ -81,8 +67,9 @@ pub async fn run(deps: Deps) -> Result<()> {
         .sequential("update_versions", update_versions::handler)
         .parallel_max("logs", 3, logs::handler)
         .sequential("reboot", reboot::handler)
-        .sequential("slot_switch", slot_switch::handler)
-        .build(deps.clone());
+        .sequential("slot_switch", slot_switch::handler);
+
+    let job_handler = builder.build(deps.clone());
 
     conn_change::spawn_watcher(&deps.zenorb, job_handler.job_client.clone()).await?;
 

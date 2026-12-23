@@ -14,6 +14,9 @@ pub fn default_cfg() -> zenoh::Config {
     cfg.insert_json5("mode", r#""client""#).unwrap();
     cfg.insert_json5(
         "connect/endpoints",
+        #[cfg(target_os = "android")]
+        r#"["unixsock-stream//dev/socket/zenohd/zenohd.sock"]"#,
+        #[cfg(not(target_os = "android"))]
         r#"["unixsock-stream//run/zenohd/zenohd.sock"]"#,
     )
     .unwrap();
